@@ -1,9 +1,12 @@
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import { PDFDocument } from "pdf-lib";
 import { createClient } from "@/lib/supabase/server";
 import { getTransaction } from "@/lib/shippo";
+import { addMissingNotice, appendLabel, type PrintSize } from "@/lib/label-pdf";
 import { canShip } from "../data";
 
 // One PDF holding every requested label, so a batch prints in one go.
+// ?size=4x6 gives one upright 4×6 page per label (thermal label printers);
+// anything else gives letter pages for a regular printer.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -35,7 +38,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!user) return new Response("Unauthorized", { status: 401 });
   if (!canShip(user)) return new Response("Forbidden", { status: 403 });
 
-  const ids = (new URL(req.url).searchParams.get("ids") ?? "")
+  const query = new URL(req.url).searchParams;
+  const size: PrintSize = query.get("size") === "4x6" ? "4x6" : "letter";
+  const ids = (query.get("ids") ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter((s) => /^[0-9a-f-]{36}$/i.test(s))
@@ -73,9 +78,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       continue;
     }
     try {
-      const src = await PDFDocument.load(bytes);
-      const pages = await out.copyPages(src, src.getPageIndices());
-      pages.forEach((p) => out.addPage(p));
+      await appendLabel(out, bytes, size);
     } catch {
       missing.push(row.recipient_name || row.id);
     }
@@ -84,29 +87,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return new Response(`Couldn't download the labels for: ${missing.join(", ")}`, { status: 502 });
   }
   // A short batch must be obvious before printing, so the first page says so.
-  if (missing.length) {
-    const font = await out.embedFont(StandardFonts.HelveticaBold);
-    const body = await out.embedFont(StandardFonts.Helvetica);
-    const page = out.insertPage(0, [288, 432]);
-    page.drawText(`${missing.length} label${missing.length === 1 ? "" : "s"} missing`, {
-      x: 20,
-      y: 392,
-      size: 18,
-      font,
-    });
-    page.drawText("Couldn't download from Shippo. Try printing these again:", { x: 20, y: 366, size: 9, font: body });
-    missing.slice(0, 24).forEach((name, i) => {
-      // The built-in font only covers Latin-1.
-      const safe = name.slice(0, 40).replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "?");
-      page.drawText(`- ${safe}`, { x: 20, y: 344 - i * 13, size: 10, font: body });
-    });
-  }
+  if (missing.length) await addMissingNotice(out, missing, size);
 
   const pdf = await out.save();
   return new Response(pdf as BlobPart, {
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": `inline; filename="shipping-labels.pdf"`,
+      "Content-Disposition": `inline; filename="shipping-labels${size === "4x6" ? "-4x6" : ""}.pdf"`,
       "Cache-Control": "no-store",
     },
   });

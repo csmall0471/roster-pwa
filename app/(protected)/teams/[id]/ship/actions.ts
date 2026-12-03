@@ -349,7 +349,7 @@ export async function buyLabel(input: {
     };
   }
 
-  const { settings, missingTable } = await loadSettings(supabase, user.id);
+  const { missingTable } = await loadSettings(supabase, user.id);
   if (missingTable) return { error: MIGRATION_HINT };
 
   let shipment;
@@ -389,7 +389,7 @@ export async function buyLabel(input: {
       service_token: rate.servicelevel?.token ?? null,
       amount: Number(rate.amount),
       currency: rate.currency || "USD",
-      label_format: settings.label_format,
+      label_format: "PDF_4x6",
       shippo_shipment_id: shipment.object_id,
       shippo_rate_id: rate.object_id,
       test_mode: shipment.test ?? shippoTestMode(),
@@ -443,7 +443,9 @@ export async function buyLabel(input: {
   try {
     tx = await purchaseLabel({
       rateId: rate.object_id,
-      labelFormat: settings.label_format,
+      // Always the native 4×6 label: the print route lays it out for either
+      // printer (settings.label_format only picks the default print size).
+      labelFormat: "PDF_4x6",
       metadata: rowId,
     });
   } catch (e) {

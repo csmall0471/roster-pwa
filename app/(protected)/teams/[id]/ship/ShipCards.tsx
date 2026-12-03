@@ -11,6 +11,7 @@ import {
   senderContactReady,
   settingsReady,
   zip5,
+  type LabelFormat,
   type NameOnLabel,
   type ShipmentRow,
   type ShipmentStatus,
@@ -82,8 +83,50 @@ function newKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function labelsHref(teamId: string, ids: string[]) {
-  return `/teams/${teamId}/ship/labels?ids=${ids.join(",")}`;
+function labelsHref(teamId: string, ids: string[], printer: LabelFormat) {
+  return `/teams/${teamId}/ship/labels?ids=${ids.join(",")}${printer === "PDF_4x6" ? "&size=4x6" : ""}`;
+}
+
+// Any bought label prints either way; the choice is remembered as the default.
+function PrinterChoice({ value, onChange }: { value: LabelFormat; onChange: (f: LabelFormat) => void }) {
+  const options: { value: LabelFormat; label: string }[] = [
+    { value: "PDF_4x6", label: "4×6 label printer" },
+    { value: "PDF", label: "Regular printer" },
+  ];
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Printer"
+      className="inline-flex rounded-lg border border-gray-300 dark:border-gray-600 p-0.5 text-sm"
+    >
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`rounded-md px-3 py-1.5 font-medium ${
+            value === o.value
+              ? "bg-blue-600 text-white"
+              : "text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PrintHint({ printer }: { printer: LabelFormat }) {
+  return (
+    <p className="text-xs text-gray-500 dark:text-gray-400">
+      {printer === "PDF_4x6"
+        ? "One 4×6 page per label. On a phone: open the labels, tap Share, and pick your printer’s app (FlashLabel Pro for KNAON). On a computer: paper size 4×6, scale 100%."
+        : "One label per sheet, in the top half. Print at 100% (Actual size), then cut it out or use half-sheet label paper."}
+    </p>
+  );
 }
 
 export default function ShipCards(props: {
@@ -354,6 +397,14 @@ export default function ShipCards(props: {
 
   const busy = stage === "quoting" || stage === "buying";
 
+  function choosePrinter(label_format: LabelFormat) {
+    if (label_format === settings.label_format) return;
+    const next = { ...settings, label_format };
+    setSettings(next);
+    // Remember it for next time; printing works the same if this doesn't save.
+    saveShippingSettings(next).catch(() => null);
+  }
+
   return (
     <div className="max-w-4xl pb-28">
       <Link href={`/teams/${teamId}`} className="text-sm text-blue-600 dark:text-blue-400 hover:underline">
@@ -395,6 +446,8 @@ export default function ShipCards(props: {
         <BatchResult
           teamId={teamId}
           batch={batch}
+          printer={settings.label_format}
+          onPrinter={choosePrinter}
           onDone={() => {
             setBatch({ bought: [], failed: [] });
             setStage("pick");
@@ -575,6 +628,8 @@ export default function ShipCards(props: {
 
       <History
         teamId={teamId}
+        printer={settings.label_format}
+        onPrinter={choosePrinter}
         shipments={shipments}
         players={players}
         onChange={upsertShipment}
@@ -983,14 +1038,14 @@ function SettingsPanel({
       <h2 className="mt-6 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Labels</h2>
       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block text-sm">
-          <span className="text-gray-600 dark:text-gray-400">Printer</span>
+          <span className="text-gray-600 dark:text-gray-400">Printer you use</span>
           <select
             className={`${inputClass} mt-1`}
             value={draft.label_format}
             onChange={(e) => set("label_format", e.target.value === "PDF_4x6" ? "PDF_4x6" : "PDF")}
           >
             <option value="PDF">Regular printer (8.5×11 paper)</option>
-            <option value="PDF_4x6">Label printer (4×6 labels)</option>
+            <option value="PDF_4x6">4×6 label printer (thermal)</option>
           </select>
         </label>
         <label className="block text-sm">
@@ -1030,10 +1085,14 @@ function SettingsPanel({
 function BatchResult({
   teamId,
   batch,
+  printer,
+  onPrinter,
   onDone,
 }: {
   teamId: string;
   batch: { bought: ShipmentRow[]; failed: { name: string; error: string }[] };
+  printer: LabelFormat;
+  onPrinter: (f: LabelFormat) => void;
   onDone: () => void;
 }) {
   const spent = batch.bought.reduce((sum, s) => sum + (s.amount ?? 0), 0);
@@ -1045,17 +1104,24 @@ function BatchResult({
           : "No labels were bought"}
       </h2>
       {batch.bought.length > 0 && (
-        <a
-          href={labelsHref(
-            teamId,
-            batch.bought.map((s) => s.id)
-          )}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-3 inline-block rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-        >
-          Print labels (PDF)
-        </a>
+        <div className="mt-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <PrinterChoice value={printer} onChange={onPrinter} />
+            <a
+              href={labelsHref(
+                teamId,
+                batch.bought.map((s) => s.id),
+                printer
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Print {batch.bought.length === 1 ? "label" : `${batch.bought.length} labels`}
+            </a>
+          </div>
+          <PrintHint printer={printer} />
+        </div>
       )}
       {batch.failed.length > 0 && (
         <div className="mt-4">
@@ -1080,12 +1146,16 @@ function BatchResult({
 
 function History({
   teamId,
+  printer,
+  onPrinter,
   shipments,
   players,
   onChange,
   onRemove,
 }: {
   teamId: string;
+  printer: LabelFormat;
+  onPrinter: (f: LabelFormat) => void;
   shipments: ShipmentRow[];
   players: Player[];
   onChange: (row: ShipmentRow) => void;
@@ -1117,19 +1187,28 @@ function History({
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Labels for this team</h2>
         {printable.length > 0 && (
-          <a
-            href={labelsHref(
-              teamId,
-              printable.map((s) => s.id)
-            )}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={secondaryButton}
-          >
-            Print all {printable.length}
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <PrinterChoice value={printer} onChange={onPrinter} />
+            <a
+              href={labelsHref(
+                teamId,
+                printable.map((s) => s.id),
+                printer
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={secondaryButton}
+            >
+              Print all {printable.length}
+            </a>
+          </div>
         )}
       </div>
+      {printable.length > 0 && (
+        <div className="mt-2">
+          <PrintHint printer={printer} />
+        </div>
+      )}
       <ul className="mt-3 bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-800">
         {shipments.map((s) => {
           const chip = STATUS_CHIP[s.status];
@@ -1160,7 +1239,7 @@ function History({
               <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
                 {s.status === "purchased" && (
                   <a
-                    href={labelsHref(teamId, [s.id])}
+                    href={labelsHref(teamId, [s.id], printer)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-blue-600 dark:text-blue-400 hover:underline"
