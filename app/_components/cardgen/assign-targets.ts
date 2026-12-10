@@ -38,13 +38,23 @@ export function ageFromDob(dob: string | null): string {
   return age >= 0 ? String(age) : "";
 }
 
-// An "active" team = its season is currently in progress (started, not ended) —
-// the same rule the Teams / Card Creator pages use. Teams without dates are
-// treated as active so they're never hidden.
+// Cards are often made just after a season ends or just before one starts, so
+// the picker counts a team as current for this many days on either side of its
+// season. Without it the picker empties out between seasons.
+const SEASON_GRACE_DAYS = 60;
+
+function isoDaysFromToday(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// A "current" team for the picker = its season is in progress, ended in the
+// last SEASON_GRACE_DAYS, or starts within the next SEASON_GRACE_DAYS. Teams
+// without dates are treated as current so they're never hidden.
 function isActiveTeam(start: string | null, end: string | null): boolean {
-  const today = new Date().toISOString().slice(0, 10);
-  if (end && end < today) return false;
-  if (start && start > today) return false;
+  if (end && end < isoDaysFromToday(-SEASON_GRACE_DAYS)) return false;
+  if (start && start > isoDaysFromToday(SEASON_GRACE_DAYS)) return false;
   return true;
 }
 
@@ -56,7 +66,7 @@ export function toAssignTargets(players: PlayerRow[], rosterRows: RosterRow[]): 
   for (const r of rosterRows) {
     if (!r.teams) continue;
     if (r.status !== "active") continue;
-    if (!isActiveTeam(r.teams.season_start, r.teams.season_end)) continue; // active teams only
+    if (!isActiveTeam(r.teams.season_start, r.teams.season_end)) continue; // current teams only (with grace)
     let teams = byPlayer.get(r.player_id);
     if (!teams) byPlayer.set(r.player_id, (teams = new Map()));
     if (!teams.has(r.teams.id)) teams.set(r.teams.id, r);
