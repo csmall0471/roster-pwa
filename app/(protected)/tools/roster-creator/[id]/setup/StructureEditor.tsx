@@ -307,7 +307,7 @@ function DivisionCard({
           Teams
           <input
             key={division.teams.length}
-            type="number"
+            type="number" inputMode="numeric"
             min={coached}
             defaultValue={division.teams.length}
             disabled={busy}

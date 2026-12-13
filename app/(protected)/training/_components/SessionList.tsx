@@ -738,7 +738,7 @@ export default function SessionList({
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-gray-500 dark:text-gray-400">for</span>
                     <input
-                      type="number" min={2} max={52}
+                      type="number" inputMode="numeric" min={2} max={52}
                       value={form.repeat_weeks}
                       onChange={(e) => setForm((f) => ({ ...f, repeat_weeks: e.target.value }))}
                       className="w-16 rounded-lg border border-gray-300 dark:border-gray-600 px-2 py-1.5 text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -882,7 +882,7 @@ export default function SessionList({
             <div>
               <label className="text-xs text-gray-500 dark:text-gray-400 block mb-1">Max players</label>
               <input
-                type="number" min={1} max={100}
+                type="number" inputMode="numeric" min={1} max={100}
                 value={form.max_players}
                 onChange={(e) => setForm((f) => ({ ...f, max_players: e.target.value }))}
                 className={inputCls}
@@ -2336,7 +2336,7 @@ function BulkEditPanel({
       <div>
         <label className="text-xs text-gray-500 dark:text-gray-400 block mb-1">Max players</label>
         <input
-          type="number" min={1} max={100}
+          type="number" inputMode="numeric" min={1} max={100}
           value={form.max_players}
           onChange={(e) => setForm((f) => ({ ...f, max_players: e.target.value }))}
           className={inputCls}

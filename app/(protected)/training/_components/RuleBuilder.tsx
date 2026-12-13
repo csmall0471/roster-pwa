@@ -176,14 +176,14 @@ function LeafEditor({
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs text-gray-600 dark:text-gray-400 font-medium">Age</span>
         <input
-          type="number" placeholder="min" min={0} max={99}
+          type="number" inputMode="numeric" placeholder="min" min={0} max={99}
           value={rule.min ?? ""}
           onChange={(e) => onChange({ ...rule, min: e.target.value ? Number(e.target.value) : undefined })}
           className={`${inputCls} w-16`}
         />
         <span className="text-xs text-gray-400">–</span>
         <input
-          type="number" placeholder="max" min={0} max={99}
+          type="number" inputMode="numeric" placeholder="max" min={0} max={99}
           value={rule.max ?? ""}
           onChange={(e) => onChange({ ...rule, max: e.target.value ? Number(e.target.value) : undefined })}
           className={`${inputCls} w-16`}

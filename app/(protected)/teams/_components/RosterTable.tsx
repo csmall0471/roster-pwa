@@ -331,7 +331,7 @@ function RosterRow({
         <div className="flex items-center gap-0.5 shrink-0">
           <span className="text-xs text-gray-400 dark:text-gray-500 select-none">#</span>
           <input
-            type="number"
+            type="number" inputMode="numeric"
             min={0}
             max={99}
             value={jersey}

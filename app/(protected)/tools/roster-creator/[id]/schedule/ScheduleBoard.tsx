@@ -225,7 +225,7 @@ export default function ScheduleBoard({
           </label>
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-gray-600 dark:text-gray-300">Slot (min)</span>
-            <input type="number" min={15} step={15} value={cfg.slot} onChange={(e) => saveCfg({ ...cfg, slot: +e.target.value || 60 })}
+            <input type="number" inputMode="numeric" min={15} step={15} value={cfg.slot} onChange={(e) => saveCfg({ ...cfg, slot: +e.target.value || 60 })}
               className="w-20 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-950 px-2 py-1.5 text-sm" />
           </label>
         </div>

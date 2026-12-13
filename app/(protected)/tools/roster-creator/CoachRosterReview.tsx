@@ -165,7 +165,7 @@ export default function CoachRosterReview({
               Default players per team
             </span>
             <input
-              type="number"
+              type="number" inputMode="numeric"
               min={1}
               value={defaultTeamSize}
               onChange={(e) => handleDefaultTeamSizeChange(+e.target.value)}
@@ -205,7 +205,7 @@ export default function CoachRosterReview({
                     <label className="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
                       Players/team
                       <input
-                        type="number"
+                        type="number" inputMode="numeric"
                         min={1}
                         value={divTargets[div.name] ?? defaultTeamSize}
                         onChange={(e) =>

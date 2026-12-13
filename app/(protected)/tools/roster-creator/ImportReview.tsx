@@ -363,7 +363,7 @@ export default function ImportReview({
         <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 flex flex-wrap items-start gap-6">
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-gray-600 dark:text-gray-300">Target team size</span>
-            <input type="number" min={1} value={target} onChange={(e) => setTarget(+e.target.value)}
+            <input type="number" inputMode="numeric" min={1} value={target} onChange={(e) => setTarget(+e.target.value)}
               className="w-24 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-950 px-2 py-1.5 text-sm" />
             <span className="text-[11px] text-gray-400">teams aim for this; smaller is fine, bigger only to keep a coach&rsquo;s kids together</span>
           </label>
