@@ -147,8 +147,18 @@ const inputBase =
 const input = inputBase + " w-full";
 const label = "block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1";
 
+// Row keys tie a dependent question to its parent ("Show only when …"), and
+// they end up as <option value> attributes in the server-rendered HTML. So the
+// keys for rows loaded from the DB must be identical on the server and in the
+// browser: use the DB id. A module-level counter is NOT safe for those — it
+// keeps counting across requests on the server but restarts at 0 in the
+// browser, and React doesn't patch mismatched attributes on hydrate, so the
+// picker would hand back server keys that match no row (the dependency then
+// showed no "is Yes/No" dropdown and was silently dropped on save).
+// newKey() is only for rows the coach adds in the browser.
 let keySeq = 0;
-const newKey = () => `k${keySeq++}`;
+const newKey = () => `new${keySeq++}`;
+const dbKey = (id: string) => `db:${id}`;
 
 // Per-question "Help & images" editor: an explanation plus example photos
 // (e.g. the custom-jersey design options) shown under the question on the
@@ -337,7 +347,7 @@ export default function EventBuilder({
 
   const [fields, setFields] = useState<FieldRow[]>(() => {
     const src = event?.event_fields ?? [];
-    const keyByDbId = new Map(src.map((f) => [f.id, newKey()]));
+    const keyByDbId = new Map(src.map((f) => [f.id, dbKey(f.id)]));
     return src.map((f) => ({
       key: keyByDbId.get(f.id)!,
       id: f.id,
@@ -353,7 +363,7 @@ export default function EventBuilder({
   });
   const [tiers, setTiers] = useState<TierRow[]>(() => {
     const existing: TierRow[] = (event?.event_price_tiers ?? []).map((t) => ({
-      key: newKey(),
+      key: dbKey(t.id),
       id: t.id,
       label: t.label,
       dollars: (t.amount_cents / 100).toFixed(2),
@@ -364,7 +374,7 @@ export default function EventBuilder({
       is_parent: t.is_parent ?? false,
       fields: (() => {
         const src = [...(t.event_tier_fields ?? [])].sort((a, b) => a.position - b.position);
-        const keyByDbId = new Map(src.map((f) => [f.id, newKey()]));
+        const keyByDbId = new Map(src.map((f) => [f.id, dbKey(f.id)]));
         return src.map((f) => ({
           key: keyByDbId.get(f.id)!,
           id: f.id,
@@ -385,7 +395,7 @@ export default function EventBuilder({
     // events or legacy events that predate the flag.
     if (!existing.some((t) => t.is_player)) {
       existing.unshift({
-        key: newKey(),
+        key: "seed-player",
         id: undefined,
         label: "Player",
         dollars: "",
