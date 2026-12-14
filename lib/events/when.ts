@@ -56,3 +56,11 @@ export function relativeEventPhrase(startsAt?: string | null): string {
   if (days === 1) return "is tomorrow";
   return `is in ${days} days`;
 }
+
+// Format any event timestamp in the event zone. Use this instead of a bare
+// toLocaleString(): on Vercel the server runs in UTC, so a 7:00 PM Arizona
+// start would otherwise render as 2:00 AM the next day.
+export function formatInEventZone(iso: string, options: Intl.DateTimeFormatOptions): string {
+  const timeZone = process.env.EVENT_TIMEZONE || "America/Phoenix";
+  return new Date(iso).toLocaleString("en-US", { ...options, timeZone });
+}

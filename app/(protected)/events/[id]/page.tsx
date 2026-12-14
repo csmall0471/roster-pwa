@@ -10,6 +10,7 @@ import EventReminderPanel from "../_components/EventReminderPanel";
 import EventInviteButton from "../_components/EventInviteButton";
 import InviteRosterPanel from "../_components/InviteRosterPanel";
 import SignupsDashboard from "../_components/SignupsDashboard";
+import { formatInEventZone } from "@/lib/events/when";
 
 type Recipient = { name: string; email: string | null; phone: string | null };
 
@@ -311,7 +312,7 @@ export default async function EventManagePage({
   };
 
   const dateStr = ev.starts_at
-    ? new Date(ev.starts_at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })
+    ? formatInEventZone(ev.starts_at, { dateStyle: "full", timeStyle: "short" })
     : null;
 
   // Families that would get a manual reminder (RSVP'd, not declined, reachable by

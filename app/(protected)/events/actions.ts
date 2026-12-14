@@ -9,7 +9,7 @@ import { venmoPayLink, eventPayNote } from "@/lib/event-pay";
 import { sendSignupConfirmation } from "@/lib/events/signup-confirmation";
 import { buildPricedAttendees, type PricingTier } from "@/lib/events/signup-pricing";
 import { buildEventReminderEmail, type ReminderEmailArgs } from "@/lib/events/reminder";
-import { formatEventWhen, relativeEventPhrase } from "@/lib/events/when";
+import { formatEventWhen, relativeEventPhrase, formatInEventZone } from "@/lib/events/when";
 import { familyParentEmails, reminderFamily } from "@/lib/events/family";
 import type {
   AttendeeStatus,
@@ -575,7 +575,7 @@ export async function inviteParents(
   const proto = h.get("x-forwarded-proto") ?? "https";
   const url = `${proto}://${h.get("host")}/event/${event.slug}`;
   const dateStr = event.starts_at
-    ? new Date(event.starts_at).toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" })
+    ? formatInEventZone(event.starts_at, { dateStyle: "full", timeStyle: "short" })
     : null;
 
   let sent = 0;

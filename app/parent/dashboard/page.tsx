@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import CalendarView from "./_components/CalendarView";
 import type { CalEvent } from "./_components/CalendarView";
 import { getParentEvents } from "./actions";
+import { formatInEventZone } from "@/lib/events/when";
 
 // Split a timestamptz into a local YYYY-MM-DD date and HH:MM time for the calendar.
 function splitTimestamp(iso: string): { date: string; time: string } {
@@ -14,7 +15,7 @@ function splitTimestamp(iso: string): { date: string; time: string } {
 }
 
 function fmtEventDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
+  return formatInEventZone(iso, {
     weekday: "short", month: "short", day: "numeric",
   });
 }

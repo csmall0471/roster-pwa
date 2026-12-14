@@ -20,6 +20,7 @@ import {
   type IdentifiedParent,
   type SubmitSignupResult,
 } from "./actions";
+import { formatInEventZone } from "@/lib/events/when";
 
 type Step = "identify" | "otp" | "form" | "done";
 
@@ -1482,7 +1483,7 @@ function EventMeta({ event }: { event: EventWithDetails }) {
   const parts: string[] = [];
   if (event.starts_at) {
     parts.push(
-      new Date(event.starts_at).toLocaleString(undefined, {
+      formatInEventZone(event.starts_at, {
         weekday: "short",
         month: "short",
         day: "numeric",
