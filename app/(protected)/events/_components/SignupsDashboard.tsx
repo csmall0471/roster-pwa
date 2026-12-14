@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import { fieldVisible } from "@/lib/events/field-visibility";
 import { deleteSignup, togglePaid, updateSignupNotes } from "../actions";
 import SignupEditor, { type RosterParentOption } from "./SignupEditor";
+import { PLAYER_ATTRIBUTE_CATALOG } from "@/lib/types";
 import type {
   EventField,
   EventPriceTier,
@@ -17,7 +19,128 @@ const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 // A "participant type" is a price tier. Players/Siblings/Parents get canonical
 // labels via their tier flags; any other tier keeps its coach-given label.
 type Cat = { key: string; plural: string; singular: string; order: number };
-type Person = { key: string; name: string; badge: string; family: string; order: number; participating: boolean };
+type Person = {
+  key: string;
+  name: string;
+  badge: string;
+  family: string;
+  order: number;
+  participating: boolean;
+  // Which participant type (Cat key) this person counts under — drives the chip filters.
+  catKey: string;
+  // Named attendees carry their tier + stored answers (keyed by question label).
+  tierId?: string;
+  attributes?: SignupAttendee["attributes"];
+};
+
+type AnswerValue = string | number | boolean | null | undefined;
+
+// One question as the dashboard shows it. `key` is how answers are stored:
+// standard player attributes and custom tier fields are both keyed by LABEL on
+// the attendee snapshot; event-level questions are keyed by field id.
+type QuestionCol = {
+  id: string;
+  label: string;
+  key: string;
+  field_type: string;
+  parent_field_id?: string | null;
+  parent_value?: string | null;
+};
+
+// Every question a tier asks per attendee, in the same order as the signup form:
+// the standard roster attributes first, then the coach's custom tier fields.
+function tierQuestions(t: EventPriceTierWithFields | undefined): QuestionCol[] {
+  if (!t || !t.collect_attendees) return [];
+  const common: QuestionCol[] = (t.player_attributes ?? [])
+    .map((k) => PLAYER_ATTRIBUTE_CATALOG.find((c) => c.key === k))
+    .filter((c): c is (typeof PLAYER_ATTRIBUTE_CATALOG)[number] => Boolean(c))
+    .map((c) => ({ id: c.label, label: c.label, key: c.label, field_type: c.field_type }));
+  const custom: QuestionCol[] = [...(t.event_tier_fields ?? [])]
+    .sort((a, b) => a.position - b.position)
+    .map((f) => ({
+      id: f.id,
+      label: f.label,
+      key: f.label,
+      field_type: f.field_type,
+      parent_field_id: f.parent_field_id ?? null,
+      parent_value: f.parent_value ?? null,
+    }));
+  return [...common, ...custom];
+}
+
+function eventQuestions(fields: EventField[]): QuestionCol[] {
+  return fields.map((f) => ({
+    id: f.id,
+    label: f.label,
+    key: f.id,
+    field_type: f.field_type,
+    parent_field_id: f.parent_field_id ?? null,
+    parent_value: f.parent_value ?? null,
+  }));
+}
+
+// Pair every question with its answer. Unanswered questions stay in the list
+// (value undefined); a question hidden by a dependent-field rule is flagged
+// `notAsked` so "skipped because of an earlier answer" reads differently from
+// "left blank".
+function answersFor(questions: QuestionCol[], stored: Record<string, AnswerValue>) {
+  const byId = new Map(questions.map((q) => [q.id, q]));
+  const valuesById: Record<string, AnswerValue> = {};
+  for (const q of questions) valuesById[q.id] = stored[q.key];
+  return questions.map((q) => ({
+    q,
+    value: stored[q.key],
+    notAsked: !fieldVisible(q, valuesById, byId),
+  }));
+}
+
+function isBlank(v: AnswerValue) {
+  return v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+}
+
+function formatAnswer(v: AnswerValue, fieldType: string) {
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (fieldType === "date" && typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    const [y, m, d] = v.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { dateStyle: "medium" });
+  }
+  return String(v);
+}
+
+function AnswerList({
+  rows,
+  compact = false,
+}: {
+  rows: ReturnType<typeof answersFor>;
+  compact?: boolean;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <dl className={compact ? "mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs" : "mt-1 space-y-1"}>
+      {rows.map(({ q, value, notAsked }) => {
+        const blank = isBlank(value);
+        const dd = notAsked && blank ? (
+          <span className="italic text-gray-300 dark:text-gray-600">Not asked</span>
+        ) : blank ? (
+          <span className="italic text-amber-600 dark:text-amber-400">No answer</span>
+        ) : (
+          <span className="text-gray-800 dark:text-gray-200">{formatAnswer(value, q.field_type)}</span>
+        );
+        return compact ? (
+          <div key={q.id} className="contents">
+            <dt className="text-gray-500 dark:text-gray-400">{q.label}</dt>
+            <dd className="min-w-0 break-words">{dd}</dd>
+          </div>
+        ) : (
+          <div key={q.id} className="flex justify-between gap-3">
+            <dt className="text-gray-500 dark:text-gray-400">{q.label}</dt>
+            <dd className="text-right">{dd}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
 type TypeCount = { key: string; label: string; attending: number; participating: number; declined: number; order: number };
 
 function tierCat(t: EventPriceTier): Cat {
@@ -66,7 +189,7 @@ function computeAttendance(signups: EventSignup[], tiers: EventPriceTier[]) {
     if (list.length === 0) {
       // No attendee rows: a "can't make it" decline for the whole family.
       if (s.declined) {
-        notComing.push({ key: s.id, name: family, badge: "Whole family", family: "", order: -1, participating: false });
+        notComing.push({ key: s.id, name: family, badge: "Whole family", family: "", order: -1, participating: false, catKey: "family" });
         wholeFamilyOut++;
       }
       continue;
@@ -91,6 +214,9 @@ function computeAttendance(signups: EventSignup[], tiers: EventPriceTier[]) {
           family,
           order: cat.order,
           participating,
+          catKey: cat.key,
+          tierId: a.tier_id,
+          attributes: a.attributes ?? {},
         });
       } else {
         const m = declined ? unnamedOut : unnamedComing;
@@ -101,9 +227,9 @@ function computeAttendance(signups: EventSignup[], tiers: EventPriceTier[]) {
       }
     });
     for (const { cat, n, participating } of unnamedComing.values())
-      coming.push({ key: `${s.id}:${cat.key}:${participating ? "p" : "w"}:c`, name: `${cat.plural} × ${n}`, badge: cat.singular, family, order: cat.order, participating });
+      coming.push({ key: `${s.id}:${cat.key}:${participating ? "p" : "w"}:c`, name: `${cat.plural} × ${n}`, badge: cat.singular, family, order: cat.order, participating, catKey: cat.key });
     for (const { cat, n } of unnamedOut.values())
-      notComing.push({ key: `${s.id}:${cat.key}:d`, name: `${cat.plural} × ${n}`, badge: cat.singular, family, order: cat.order, participating: false });
+      notComing.push({ key: `${s.id}:${cat.key}:d`, name: `${cat.plural} × ${n}`, badge: cat.singular, family, order: cat.order, participating: false, catKey: cat.key });
   }
 
   const byOrderThenName = (a: Person, b: Person) =>
@@ -143,6 +269,27 @@ export default function SignupsDashboard({
   // Editor state: `undefined` = closed, `null` = adding new, a signup = editing.
   const [editing, setEditing] = useState<EventSignup | null | undefined>(undefined);
   const att = useMemo(() => computeAttendance(signups, tiers), [signups, tiers]);
+  // Tapping a summary chip filters the Coming / Not coming lists below it.
+  // null = everyone; a Cat key = that participant type; "participating" = only
+  // those actually paying per person. Tapping the active chip again clears it.
+  const [filter, setFilter] = useState<string | null>(null);
+  const toggleFilter = (f: string | null) => setFilter((cur) => (cur === f ? null : f));
+  const tierById = useMemo(() => new Map(tiers.map((t) => [t.id, t])), [tiers]);
+  const questionsByTier = useMemo(
+    () => new Map(tiers.map((t) => [t.id, tierQuestions(t)])),
+    [tiers]
+  );
+  const matches = (p: Person) =>
+    filter === null ? true : filter === "participating" ? p.participating : p.catKey === filter;
+  const shownComing = att.coming.filter(matches);
+  // "Participating" is about who's attending, so nobody on the not-coming list matches.
+  const shownOut = att.notComing.filter(matches);
+  const filterLabel =
+    filter === null
+      ? null
+      : filter === "participating"
+        ? "participating"
+        : (att.types.find((t) => t.key === filter)?.label ?? "").toLowerCase();
 
   // Splice a saved (created or edited) signup into the local list.
   function applySaved(s: EventSignup) {
@@ -182,9 +329,16 @@ export default function SignupsDashboard({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             {att.types.map((t) => (
-              <div
+              <button
+                type="button"
                 key={t.key}
-                className="rounded-xl border border-gray-200 bg-white px-3 py-2 dark:border-gray-800 dark:bg-gray-900"
+                onClick={() => toggleFilter(t.key)}
+                aria-pressed={filter === t.key}
+                className={`rounded-xl border px-3 py-2 text-left transition ${
+                  filter === t.key
+                    ? "border-blue-600 bg-blue-50 ring-2 ring-blue-600 dark:bg-blue-900/30"
+                    : "border-gray-200 bg-white hover:border-gray-400 dark:border-gray-800 dark:bg-gray-900"
+                }`}
               >
                 <span className="text-xl font-bold text-gray-900 dark:text-white">{t.attending}</span>{" "}
                 <span className="text-sm text-gray-600 dark:text-gray-300">{t.label}</span>
@@ -194,16 +348,31 @@ export default function SignupsDashboard({
                 {t.declined > 0 && (
                   <span className="ml-1 text-xs text-gray-400">(+{t.declined} out)</span>
                 )}
-              </div>
+              </button>
             ))}
-            <div className="rounded-xl bg-gray-900 px-3 py-2 text-white dark:bg-white dark:text-gray-900">
+            {/* "Coming" is the everyone view, so it clears any filter. */}
+            <button
+              type="button"
+              onClick={() => setFilter(null)}
+              aria-pressed={filter === null}
+              className={`rounded-xl bg-gray-900 px-3 py-2 text-left text-white dark:bg-white dark:text-gray-900 ${
+                filter === null ? "ring-2 ring-gray-900 ring-offset-2 dark:ring-white dark:ring-offset-gray-950" : "opacity-70 hover:opacity-100"
+              }`}
+            >
               <span className="text-xl font-bold">{att.totalAttending}</span>{" "}
               <span className="text-sm opacity-80">coming</span>
-            </div>
+            </button>
             {/* Participation headcount — the paying-per-person total (e.g. how many
                 are actually in the water), shown only when the event charges. */}
             {att.totalParticipating > 0 && (
-              <div className="rounded-xl bg-blue-600 px-3 py-2 text-white">
+              <button
+                type="button"
+                onClick={() => toggleFilter("participating")}
+                aria-pressed={filter === "participating"}
+                className={`rounded-xl bg-blue-600 px-3 py-2 text-left text-white hover:bg-blue-700 ${
+                  filter === "participating" ? "ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-gray-950" : ""
+                }`}
+              >
                 <span className="text-xl font-bold">{att.totalParticipating}</span>{" "}
                 <span className="text-sm opacity-80">participating</span>
                 {att.totalAttending > att.totalParticipating && (
@@ -211,23 +380,34 @@ export default function SignupsDashboard({
                     · {att.totalAttending - att.totalParticipating} watching
                   </span>
                 )}
-              </div>
+              </button>
             )}
           </div>
 
+          {filterLabel !== null && (
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              Showing only <span className="font-semibold">{filterLabel}</span>.{" "}
+              <button type="button" onClick={() => setFilter(null)} className="font-medium text-blue-600 hover:text-blue-800">
+                Show everyone
+              </button>
+            </p>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <PeopleList
-              title={`Coming (${att.totalAttending})`}
-              people={att.coming}
+              title={`Coming (${filter === null ? att.totalAttending : shownComing.length})`}
+              people={shownComing}
               tone="green"
-              empty="Nobody's confirmed yet."
+              empty={filter === null ? "Nobody's confirmed yet." : "Nobody here."}
               showWatching={att.totalParticipating > 0}
+              questionsByTier={questionsByTier}
             />
             <PeopleList
-              title={`Not coming (${att.totalOut})`}
-              people={att.notComing}
+              title={`Not coming (${filter === null ? att.totalOut : shownOut.length})`}
+              people={shownOut}
               tone="red"
-              empty="Nobody's declined."
+              empty={filter === null ? "Nobody's declined." : "Nobody here."}
+              questionsByTier={questionsByTier}
             />
           </div>
         </div>
@@ -282,6 +462,7 @@ export default function SignupsDashboard({
                 key={s.id}
                 signup={s}
                 fields={fields}
+                tierById={tierById}
                 eventId={eventId}
                 onPaid={applyPaid}
                 onEdit={() => setEditing(s)}
@@ -313,12 +494,14 @@ function PeopleList({
   tone,
   empty,
   showWatching = false,
+  questionsByTier,
 }: {
   title: string;
   people: Person[];
   tone: "green" | "red";
   empty: string;
   showWatching?: boolean;
+  questionsByTier: Map<string, QuestionCol[]>;
 }) {
   const head =
     tone === "green"
@@ -331,8 +514,13 @@ function PeopleList({
         <p className="bg-white px-4 py-3 text-sm text-gray-400 dark:bg-gray-900">{empty}</p>
       ) : (
         <ul className="divide-y divide-gray-100 bg-white dark:divide-gray-800 dark:bg-gray-900">
-          {people.map((p) => (
-            <li key={p.key} className="flex items-center justify-between gap-2 px-4 py-2 text-sm">
+          {people.map((p) => {
+            // Every question this person's tier asks, answered or not.
+            const qs = p.tierId ? (questionsByTier.get(p.tierId) ?? []) : [];
+            const answers = qs.length > 0 ? answersFor(qs, p.attributes ?? {}) : [];
+            return (
+            <li key={p.key} className="px-4 py-2 text-sm">
+             <div className="flex items-center justify-between gap-2">
               <span className="min-w-0 truncate text-gray-800 dark:text-gray-200">
                 {p.name}
                 {p.family && <span className="text-gray-400"> · {p.family}</span>}
@@ -347,8 +535,11 @@ function PeopleList({
                   {p.badge}
                 </span>
               </span>
+             </div>
+              {answers.length > 0 && <AnswerList rows={answers} compact />}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>
@@ -368,6 +559,7 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
 function SignupRow({
   signup,
   fields,
+  tierById,
   eventId,
   onPaid,
   onEdit,
@@ -375,6 +567,7 @@ function SignupRow({
 }: {
   signup: EventSignup;
   fields: EventField[];
+  tierById: Map<string, EventPriceTierWithFields>;
   eventId: string;
   onPaid: (id: string, paid: boolean) => void;
   onEdit: () => void;
@@ -415,7 +608,7 @@ function SignupRow({
 
   const hasDetails =
     attendeeList.length > 0 ||
-    Object.keys(responseMap).length > 0 ||
+    fields.length > 0 ||
     signup.email ||
     signup.phone;
 
@@ -501,28 +694,32 @@ function SignupRow({
                     <ul className="mt-1 space-y-1">
                       {g.rows.map((a, i) => {
                         const declined = a.status === "declined";
-                        const attrs = Object.entries(a.attributes).filter(
-                          ([, v]) => v !== "" && v !== null && v !== undefined && v !== false
+                        // Every question this tier asks — "No" answers and blanks included.
+                        const answers = answersFor(tierQuestions(tierById.get(a.tier_id)), a.attributes ?? {});
+                        // Answers stored under a question that's since been renamed/removed.
+                        const known = new Set(answers.map((x) => x.q.key));
+                        const extra = Object.entries(a.attributes ?? {}).filter(
+                          ([k, v]) => !known.has(k) && !isBlank(v)
                         );
-                        if (!a.name && attrs.length === 0 && !declined) return null;
+                        if (!a.name && answers.length === 0 && extra.length === 0 && !declined) return null;
                         return (
                           <li
                             key={i}
-                            className={declined ? "text-gray-400 line-through" : "text-gray-700 dark:text-gray-300"}
+                            className={declined ? "text-gray-400" : "text-gray-700 dark:text-gray-300"}
                           >
-                            {a.name ?? "—"}
+                            <span className={declined ? "line-through" : undefined}>{a.name ?? "—"}</span>
                             {declined && (
-                              <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-600 no-underline dark:bg-red-900/40 dark:text-red-300">
+                              <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-600 dark:bg-red-900/40 dark:text-red-300">
                                 declined
                               </span>
                             )}
-                            {!declined && attrs.length > 0 && (
-                              <span className="text-gray-400">
-                                {" "}
-                                ({attrs
-                                  .map(([k, v]) => `${k}: ${typeof v === "boolean" ? (v ? "Yes" : "No") : String(v)}`)
-                                  .join(", ")})
-                              </span>
+                            {answers.length > 0 && (
+                              <AnswerList rows={answers} compact />
+                            )}
+                            {extra.length > 0 && (
+                              <p className="text-xs text-gray-400">
+                                {extra.map(([k, v]) => `${k}: ${formatAnswer(v, "")}`).join(", ")}
+                              </p>
                             )}
                           </li>
                         );
@@ -537,20 +734,7 @@ function SignupRow({
           {fields.length > 0 && (
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-400">Responses</p>
-              <dl className="mt-1 space-y-1">
-                {fields.map((f) => {
-                  const v = responseMap[f.id];
-                  if (v === undefined || v === null || v === "") return null;
-                  return (
-                    <div key={f.id} className="flex justify-between gap-3">
-                      <dt className="text-gray-500 dark:text-gray-400">{f.label}</dt>
-                      <dd className="text-right text-gray-800 dark:text-gray-200">
-                        {typeof v === "boolean" ? (v ? "Yes" : "No") : String(v)}
-                      </dd>
-                    </div>
-                  );
-                })}
-              </dl>
+              <AnswerList rows={answersFor(eventQuestions(fields), responseMap)} />
             </div>
           )}
 
