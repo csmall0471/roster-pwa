@@ -506,7 +506,7 @@ export default function TeamsBoard({
         <div className="flex flex-wrap items-end gap-4">
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-gray-600 dark:text-gray-300">Target team size</span>
-            <input type="number" min={1} value={target} onChange={(e) => setTarget(+e.target.value)}
+            <input type="number" inputMode="numeric" min={1} value={target} onChange={(e) => setTarget(+e.target.value)}
               className="w-24 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-950 px-2 py-1.5 text-sm" />
             <span className="text-[11px] text-gray-400">over only for coaches</span>
           </label>
@@ -518,7 +518,7 @@ export default function TeamsBoard({
                 <li key={k} className="flex items-center gap-2 text-sm">
                   <span className="text-gray-400 w-4 text-right">{i + 1}.</span>
                   <span className="flex-1 text-gray-800 dark:text-gray-200">{WEIGHT_LABEL[k]}</span>
-                  <input type="number" value={weights[k]} onChange={(e) => setWeights({ ...weights, [k]: +e.target.value })}
+                  <input type="number" inputMode="numeric" value={weights[k]} onChange={(e) => setWeights({ ...weights, [k]: +e.target.value })}
                     className="w-16 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-950 px-2 py-1 text-xs" />
                   <button type="button" onClick={() => reorder(i, -1)} disabled={i === 0}
                     className="px-1.5 text-gray-500 hover:text-gray-800 disabled:opacity-30">↑</button>

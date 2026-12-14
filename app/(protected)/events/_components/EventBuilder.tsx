@@ -781,7 +781,7 @@ export default function EventBuilder({
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">$</span>
                 <input
                   className={inputBase + " w-full pl-6"}
-                  type="number"
+                  type="number" inputMode="decimal"
                   min="0"
                   step="0.01"
                   placeholder="0.00"
@@ -922,7 +922,7 @@ export default function EventBuilder({
                             />
                             <span className="shrink-0 text-xs text-gray-500">+$</span>
                             <input
-                              type="number"
+                              type="number" inputMode="decimal"
                               step="0.01"
                               className={inputBase + " w-20 shrink-0"}
                               placeholder="0"
@@ -967,7 +967,7 @@ export default function EventBuilder({
                         <span>Add to this attendee&rsquo;s price when {tf.field_type === "yesno" ? "Yes" : "checked"}:</span>
                         <span className="text-gray-500">$</span>
                         <input
-                          type="number"
+                          type="number" inputMode="decimal"
                           step="0.01"
                           className={inputBase + " w-24"}
                           placeholder="0.00"

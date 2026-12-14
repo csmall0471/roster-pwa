@@ -1640,7 +1640,7 @@ function FieldInput({
       <div>
         <label className={labelCls}>{field.label}{req}</label>
         {help}
-        <input className={inputCls} type="number" value={(value as number | string) ?? ""} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))} />
+        <input className={inputCls} type="number" inputMode="numeric" value={(value as number | string) ?? ""} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))} />
       </div>
     );
   }
