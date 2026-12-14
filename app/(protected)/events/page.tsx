@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { formatInEventZone } from "@/lib/events/when";
 
 const STATUS_BADGE: Record<string, string> = {
   draft: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
@@ -81,7 +82,7 @@ export default async function EventsPage() {
                   </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                     {e.starts_at
-                      ? new Date(e.starts_at).toLocaleString(undefined, {
+                      ? formatInEventZone(e.starts_at, {
                           dateStyle: "medium",
                           timeStyle: "short",
                         })
