@@ -49,7 +49,20 @@ type QuestionCol = {
 
 // Every question a tier asks per attendee, in the same order as the signup form:
 // the standard roster attributes first, then the coach's custom tier fields.
-function tierQuestions(t: EventPriceTierWithFields | undefined): QuestionCol[] {
+// The "Who should {kid} sit by?" seating picks live in their own table, not on
+// the signup, so the page passes them in (player id → picked teammates' names)
+// and they're merged onto player attendees under this synthetic key.
+const SIT_BY_KEY = "__sit_by";
+export type SitByNames = Record<string, string[]>;
+
+function withSitBy(a: SignupAttendee, sitBy: SitByNames | null): SignupAttendee["attributes"] {
+  const attrs = a.attributes ?? {};
+  if (!sitBy || !a.player_id) return attrs;
+  const names = sitBy[a.player_id];
+  return names?.length ? { ...attrs, [SIT_BY_KEY]: names.join(", ") } : attrs;
+}
+
+function tierQuestions(t: EventPriceTierWithFields | undefined, sitBy: SitByNames | null = null): QuestionCol[] {
   if (!t || !t.collect_attendees) return [];
   const common: QuestionCol[] = (t.player_attributes ?? [])
     .map((k) => PLAYER_ATTRIBUTE_CATALOG.find((c) => c.key === k))
@@ -65,7 +78,9 @@ function tierQuestions(t: EventPriceTierWithFields | undefined): QuestionCol[] {
       parent_field_id: f.parent_field_id ?? null,
       parent_value: f.parent_value ?? null,
     }));
-  return [...common, ...custom];
+  const sit: QuestionCol[] =
+    sitBy && t.is_player ? [{ id: SIT_BY_KEY, label: "Sit by", key: SIT_BY_KEY, field_type: "text" }] : [];
+  return [...common, ...custom, ...sit];
 }
 
 function eventQuestions(fields: EventField[]): QuestionCol[] {
@@ -153,7 +168,7 @@ function tierCat(t: EventPriceTier): Cat {
 // Roll signups up into per-type counts and flat coming / not-coming lists.
 // The SignupAttendee only carries is_player, so siblings/parents are resolved
 // by joining tier_id back to the event's tiers.
-function computeAttendance(signups: EventSignup[], tiers: EventPriceTier[]) {
+function computeAttendance(signups: EventSignup[], tiers: EventPriceTier[], sitBy: SitByNames | null) {
   const byTierId = new Map(tiers.map((t) => [t.id, tierCat(t)]));
   const classify = (a: SignupAttendee): Cat =>
     byTierId.get(a.tier_id) ??
@@ -216,7 +231,7 @@ function computeAttendance(signups: EventSignup[], tiers: EventPriceTier[]) {
           participating,
           catKey: cat.key,
           tierId: a.tier_id,
-          attributes: a.attributes ?? {},
+          attributes: withSitBy(a, sitBy),
         });
       } else {
         const m = declined ? unnamedOut : unnamedComing;
@@ -256,6 +271,7 @@ export default function SignupsDashboard({
   rosterParents,
   signups: initial,
   metrics,
+  sitBy = null,
 }: {
   eventId: string;
   fields: EventField[];
@@ -263,12 +279,14 @@ export default function SignupsDashboard({
   rosterParents: RosterParentOption[];
   signups: EventSignup[];
   metrics: Metrics;
+  // null = the event doesn't ask "who should they sit by".
+  sitBy?: SitByNames | null;
 }) {
   const [signups, setSignups] = useState(initial);
   const [openMetrics, setOpenMetrics] = useState(false);
   // Editor state: `undefined` = closed, `null` = adding new, a signup = editing.
   const [editing, setEditing] = useState<EventSignup | null | undefined>(undefined);
-  const att = useMemo(() => computeAttendance(signups, tiers), [signups, tiers]);
+  const att = useMemo(() => computeAttendance(signups, tiers, sitBy), [signups, tiers, sitBy]);
   // Tapping a summary chip filters the Coming / Not coming lists below it.
   // null = everyone; a Cat key = that participant type; "participating" = only
   // those actually paying per person. Tapping the active chip again clears it.
@@ -276,8 +294,8 @@ export default function SignupsDashboard({
   const toggleFilter = (f: string | null) => setFilter((cur) => (cur === f ? null : f));
   const tierById = useMemo(() => new Map(tiers.map((t) => [t.id, t])), [tiers]);
   const questionsByTier = useMemo(
-    () => new Map(tiers.map((t) => [t.id, tierQuestions(t)])),
-    [tiers]
+    () => new Map(tiers.map((t) => [t.id, tierQuestions(t, sitBy)])),
+    [tiers, sitBy]
   );
   const matches = (p: Person) =>
     filter === null ? true : filter === "participating" ? p.participating : p.catKey === filter;
@@ -463,6 +481,7 @@ export default function SignupsDashboard({
                 signup={s}
                 fields={fields}
                 tierById={tierById}
+                sitBy={sitBy}
                 eventId={eventId}
                 onPaid={applyPaid}
                 onEdit={() => setEditing(s)}
@@ -560,6 +579,7 @@ function SignupRow({
   signup,
   fields,
   tierById,
+  sitBy,
   eventId,
   onPaid,
   onEdit,
@@ -568,6 +588,7 @@ function SignupRow({
   signup: EventSignup;
   fields: EventField[];
   tierById: Map<string, EventPriceTierWithFields>;
+  sitBy: SitByNames | null;
   eventId: string;
   onPaid: (id: string, paid: boolean) => void;
   onEdit: () => void;
@@ -695,10 +716,11 @@ function SignupRow({
                       {g.rows.map((a, i) => {
                         const declined = a.status === "declined";
                         // Every question this tier asks — "No" answers and blanks included.
-                        const answers = answersFor(tierQuestions(tierById.get(a.tier_id)), a.attributes ?? {});
+                        const attrs = withSitBy(a, sitBy);
+                        const answers = answersFor(tierQuestions(tierById.get(a.tier_id), sitBy), attrs);
                         // Answers stored under a question that's since been renamed/removed.
                         const known = new Set(answers.map((x) => x.q.key));
-                        const extra = Object.entries(a.attributes ?? {}).filter(
+                        const extra = Object.entries(attrs).filter(
                           ([k, v]) => !known.has(k) && !isBlank(v)
                         );
                         if (!a.name && answers.length === 0 && extra.length === 0 && !declined) return null;
