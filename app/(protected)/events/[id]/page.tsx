@@ -82,6 +82,31 @@ export default async function EventManagePage({
 
   const signups = (signupsRaw ?? []) as EventSignup[];
 
+  // "Who should {kid} sit by?" picks from the signup form live in their own
+  // table. Resolve the picked teammates to names so the dashboard can show them
+  // beside each player's other answers. Best-effort: tolerate a DB without the
+  // table. Shown when the event asks the question, or picks exist anyway.
+  let sitBy: Record<string, string[]> | null = null;
+  {
+    const { data: pickRows, error: pickErr } = await supabase
+      .from("event_sit_by_picks")
+      .select("player_id, picked_player_id, created_at")
+      .eq("event_id", id)
+      .order("created_at", { ascending: true });
+    const picks = pickErr ? [] : ((pickRows ?? []) as { player_id: string; picked_player_id: string }[]);
+    if ((ev as unknown as { collect_sit_by?: boolean }).collect_sit_by || picks.length > 0) {
+      const pickedIds = [...new Set(picks.map((r) => r.picked_player_id))];
+      const nameOf = new Map<string, string>();
+      if (pickedIds.length) {
+        const { data: pl } = await supabase.from("players").select("id, first_name, last_name").in("id", pickedIds);
+        for (const r of (pl ?? []) as { id: string; first_name: string | null; last_name: string | null }[])
+          nameOf.set(r.id, `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim() || "Unknown player");
+      }
+      sitBy = {};
+      for (const r of picks) (sitBy[r.player_id] ??= []).push(nameOf.get(r.picked_player_id) ?? "Unknown player");
+    }
+  }
+
   // Open metrics: total opens, unique visitors (by parent or anon key), and a
   // recent list with names where the visitor was a known parent.
   // parent_id is a to-one FK, so `parents` is a single row at runtime even
@@ -414,6 +439,7 @@ export default async function EventManagePage({
       )}
 
       <SignupsDashboard
+        sitBy={sitBy}
         eventId={ev.id}
         fields={ev.event_fields}
         tiers={ev.event_price_tiers}
