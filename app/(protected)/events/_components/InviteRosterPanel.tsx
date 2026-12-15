@@ -16,6 +16,7 @@ export type InviteRow = {
   emailCount: number;
   status: InviteStatus;
   invited: boolean; // at least one parent was sent an invite
+  extra: boolean; // not on any of the event's teams
 };
 
 // The funnel buckets you can filter by. Definitions mirror the stat counts:
@@ -38,19 +39,50 @@ const BADGE: Record<InviteStatus, { label: string; cls: string }> = {
 
 export default function InviteRosterPanel({
   eventId,
-  rows,
+  rows: rosterRows,
+  candidates,
   stats,
 }: {
   eventId: string;
   rows: InviteRow[];
+  candidates: InviteRow[]; // players outside the event's teams, offered via search
   stats: { invited: number; opened: number; declined: number; rsvped: number };
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  // Players outside the event's teams that the coach added via search.
+  const [added, setAdded] = useState<InviteRow[]>([]);
+  const [query, setQuery] = useState("");
+  const rows = useMemo(() => {
+    const keys = new Set(rosterRows.map((r) => r.key));
+    return [...rosterRows, ...added.filter((r) => !keys.has(r.key))];
+  }, [rosterRows, added]);
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const taken = new Set(rows.map((r) => r.key));
+    return candidates
+      .filter((c) => !taken.has(c.key) && (c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)))
+      .slice(0, 8);
+  }, [query, candidates, rows]);
+  const addPlayer = (r: InviteRow) => {
+    setAdded((a) => [...a, r]);
+    setSelected((s) => new Set(s).add(r.key));
+    setFilter(null);
+    setQuery("");
+  };
+  const removeAdded = (key: string) => {
+    setAdded((a) => a.filter((r) => r.key !== key));
+    setSelected((s) => {
+      const next = new Set(s);
+      next.delete(key);
+      return next;
+    });
+  };
   const [result, setResult] = useState<string | null>(null);
   // Default: pre-select every player not yet invited.
   const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(rows.filter((r) => r.status === "none").map((r) => r.key))
+    () => new Set(rosterRows.filter((r) => r.status === "none").map((r) => r.key))
   );
   // Optional funnel filter (click a stat to narrow the list).
   const [filter, setFilter] = useState<Filter | null>(null);
@@ -87,12 +119,14 @@ export default function InviteRosterPanel({
     start(async () => {
       const res = await inviteParents(eventId, selectedParentIds);
       if (res.error) setResult(res.error);
-      else
+      else {
+        setAdded([]); // they come back from the server as invited rows
         setResult(
           `Invited ${selected.size} player${selected.size === 1 ? "" : "s"}` +
             `${res.sent ? ` · emailed ${res.sent} parent${res.sent === 1 ? "" : "s"}` : ""}` +
             `${res.failed ? ` · ${res.failed} email failed` : ""}.`
         );
+      }
       router.refresh();
     });
   }
@@ -134,10 +168,43 @@ export default function InviteRosterPanel({
         </div>
       </div>
 
+      {/* Add a player who isn't on the event's teams */}
+      {candidates.length > 0 && (
+        <div className="relative border-b border-gray-100 dark:border-gray-800 px-4 py-2.5">
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Add a player not on these teams…"
+            aria-label="Search for a player to add"
+            className="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-950 px-3 py-1.5 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400"
+          />
+          {query.trim() && (
+            <ul className="absolute left-4 right-4 z-10 mt-1 max-h-64 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg">
+              {matches.length === 0 && (
+                <li className="px-3 py-2 text-sm text-gray-400 dark:text-gray-500">No matching players.</li>
+              )}
+              {matches.map((m) => (
+                <li key={m.key}>
+                  <button
+                    type="button"
+                    onClick={() => addPlayer(m)}
+                    className="block w-full px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-800"
+                  >
+                    <span className="font-medium text-gray-800 dark:text-gray-200">{m.label}</span>
+                    <span className="block truncate text-xs text-gray-400 dark:text-gray-500">{m.sub}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {/* Players */}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800 max-h-96 overflow-y-auto">
         {visible.length === 0 && (
-          <li className="px-4 py-6 text-center text-sm text-gray-400 dark:text-gray-500">No players in this bucket.</li>
+          <li className="px-4 py-6 text-center text-sm text-gray-400 dark:text-gray-500">{filter ? "No players in this bucket." : "No players yet. Search above to add one."}</li>
         )}
         {visible.map((r) => {
           const b = BADGE[r.status];
@@ -150,10 +217,27 @@ export default function InviteRosterPanel({
                 className="h-4 w-4 shrink-0"
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-gray-800 dark:text-gray-200">{r.label}</p>
+                <p className="truncate font-medium text-gray-800 dark:text-gray-200">
+                  {r.label}
+                  {r.extra && (
+                    <span className="ml-2 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                      Not on team
+                    </span>
+                  )}
+                </p>
                 <p className="truncate text-xs text-gray-400 dark:text-gray-500">{r.sub}</p>
               </div>
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${b.cls}`}>{b.label}</span>
+              {added.some((a) => a.key === r.key) && (
+                <button
+                  type="button"
+                  onClick={() => removeAdded(r.key)}
+                  aria-label={`Remove ${r.label}`}
+                  className="shrink-0 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                >
+                  ✕
+                </button>
+              )}
             </li>
           );
         })}
