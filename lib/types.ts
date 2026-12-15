@@ -315,6 +315,8 @@ export interface EventRecord {
   reminder_days_before: number | null;
   reminder_note: string | null;
   reminder_sent_at: string | null;
+  // Shown on the signup page to families the coach comped (see event_comps).
+  comp_message?: string | null;
   created_at: string;
 }
 
@@ -448,6 +450,8 @@ export interface EventSignup {
   declined: boolean;
   paid: boolean;
   paid_at: string | null;
+  // Priced as a comped family (event_comps): $0, nothing to collect.
+  comped?: boolean;
   coach_notes: string | null;
   created_at: string;
 }

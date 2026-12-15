@@ -35,6 +35,9 @@ export type IdentifiedParent = {
   // player id. Empty when nothing's picked (or the table doesn't exist yet).
   sit_by_picks: Record<string, string[]>;
   existing_signup: ExistingSignup | null;
+  // VIP: the coach comped this family for the event (event_comps) — everything
+  // is free and they see the coach's note. null = pays as usual.
+  vip: { message: string } | null;
 };
 
 // Every parent in a player's family: the given parent plus anyone who shares a
@@ -176,6 +179,21 @@ export async function buildIdentifiedParent(
     .map((p) => ({ name: `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() }))
     .filter((p) => p.name);
 
+  // VIP (comped) family? Best-effort: event_comps ships with migration 0074.
+  let vip: IdentifiedParent["vip"] = null;
+  if (eventId) {
+    const { data: compRows, error: compErr } = await service
+      .from("event_comps")
+      .select("parent_id")
+      .eq("event_id", eventId)
+      .in("parent_id", familyIds)
+      .limit(1);
+    if (!compErr && (compRows ?? []).length > 0) {
+      const { data: ev } = await service.from("events").select("*").eq("id", eventId).maybeSingle();
+      vip = { message: ((ev as { comp_message?: string | null } | null)?.comp_message ?? "").trim() };
+    }
+  }
+
   return {
     parent_id: parent.id,
     first_name: parent.first_name ?? "",
@@ -187,5 +205,6 @@ export async function buildIdentifiedParent(
     family_parents,
     sit_by_picks,
     existing_signup,
+    vip,
   };
 }
