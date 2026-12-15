@@ -206,6 +206,34 @@ export default async function EventManagePage({
   }
   const rosterPlayers = [...rosterPlayerMap.values()];
 
+  // Every other player in the org, so the coach can invite kids who aren't on
+  // the event's teams (a friend's kid, a player from another team, etc.).
+  const { data: allPlayersRaw } = await supabase
+    .from("players")
+    .select("id, first_name, last_name, roster(teams(name)), player_parents(parents(id, first_name, last_name, email))")
+    .order("last_name")
+    .order("first_name");
+  type OtherPlayer = { id: string; name: string; teams: string[]; parents: { id: string; name: string; email: string | null }[] };
+  const otherPlayers: OtherPlayer[] = (
+    (allPlayersRaw ?? []) as unknown as {
+      id: string;
+      first_name: string;
+      last_name: string;
+      roster: { teams: { name: string } | null }[] | null;
+      player_parents: { parents: { id: string; first_name: string; last_name: string; email: string | null } | null }[] | null;
+    }[]
+  )
+    .filter((pl) => !rosterPlayerMap.has(pl.id))
+    .map((pl) => ({
+      id: pl.id,
+      name: `${pl.first_name} ${pl.last_name}`.trim(),
+      teams: [...new Set((pl.roster ?? []).map((r) => r.teams?.name).filter((n): n is string => Boolean(n)))],
+      parents: (pl.player_parents ?? [])
+        .map((pp) => pp.parents)
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
+        .map((p) => ({ id: p.id, name: `${p.first_name} ${p.last_name}`.trim(), email: p.email })),
+    }));
+
   // Saved siblings for every roster parent (RLS lets the coach read their own
   // roster's families). Skip any already linked to / named like a roster player,
   // so the same kid isn't offered under both the Player and Sibling tiers.
@@ -285,11 +313,10 @@ export default async function EventManagePage({
     ids.reduce<IStatus>((best, id) => (RANK[statusOf(id)] > RANK[best] ? statusOf(id) : best), "none");
 
   // Player-centric picker rows. Inviting a player emails ALL its parents.
-  const inviteRows = rosterPlayers.map((pl) => {
+  const toRow = (pl: { id: string; name: string; parents: { id: string; name: string; email: string | null }[] }, teamTag: string) => {
     const parentIds = pl.parents.map((p) => p.id);
     const emails = pl.parents.filter((p) => p.email).length;
     const names = pl.parents.map((p) => p.name).join(", ");
-    const teamTag = multiTeam ? `${[...pl.teams].join(", ")} · ` : "";
     const sub =
       teamTag +
       (names || "No parent on file") +
@@ -308,12 +335,24 @@ export default async function EventManagePage({
       emailCount: emails,
       status: bestStatus(parentIds),
       invited: parentIds.some((id) => invitedSet.has(id)),
+      extra: false,
     };
-  });
-  // Keep anyone invited who's no longer on the roster visible.
-  const rosterParentIds = new Set(rosterPlayers.flatMap((p) => p.parents.map((x) => x.id)));
+  };
+  const otherTag = (pl: OtherPlayer) => `${pl.teams.length ? pl.teams.join(", ") : "No team"} · `;
+  const inviteRows = rosterPlayers.map((pl) => toRow(pl, multiTeam ? `${[...pl.teams].join(", ")} · ` : ""));
+  // Players outside the event's teams: already-invited ones join the list
+  // (marked as extra); the rest are offered in the "add a player" search.
+  const extraCandidates: typeof inviteRows = [];
+  for (const pl of otherPlayers) {
+    if (pl.parents.length === 0) continue; // no one to invite
+    const row = { ...toRow(pl, otherTag(pl)), extra: true };
+    if (row.invited) inviteRows.push(row);
+    else extraCandidates.push(row);
+  }
+  // Keep any other invited parent visible (e.g. one no longer linked to a kid).
+  const listedParentIds = new Set(inviteRows.flatMap((r) => r.parentIds));
   for (const i of invites) {
-    if (!i.parent_id || rosterParentIds.has(i.parent_id)) continue;
+    if (!i.parent_id || listedParentIds.has(i.parent_id)) continue;
     inviteRows.push({
       key: `p:${i.parent_id}`,
       label: i.name ?? "Invited parent",
@@ -322,6 +361,7 @@ export default async function EventManagePage({
       emailCount: i.email ? 1 : 0,
       status: statusOf(i.parent_id),
       invited: true,
+      extra: true,
     });
   }
   inviteRows.sort((a, b) => a.label.localeCompare(b.label));
@@ -413,22 +453,16 @@ export default async function EventManagePage({
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
             Invite players
           </h2>
-          {inviteRows.length > 0 ? (
-            <InviteRosterPanel eventId={ev.id} rows={inviteRows} stats={funnel} />
-          ) : (
-            <p className="rounded-xl border border-dashed border-gray-300 dark:border-gray-700 p-4 text-sm text-gray-500 dark:text-gray-400">
-              {ev.team_id
-                ? "This team has no players with linked parents yet, so there's no one to invite."
-                : (
-                  <>
-                    Attach a team to this event to invite its players.{" "}
-                    <Link href={`/events/${ev.id}/edit`} className="font-semibold text-blue-600 hover:underline">
-                      Edit event
-                    </Link>
-                  </>
-                )}
+          {inviteRows.length === 0 && !ev.team_id && (
+            <p className="mb-2 text-sm text-gray-500 dark:text-gray-400">
+              No team is attached, so search for players below, or{" "}
+              <Link href={`/events/${ev.id}/edit`} className="font-semibold text-blue-600 hover:underline">
+                attach a team
+              </Link>
+              .
             </p>
           )}
+          <InviteRosterPanel eventId={ev.id} rows={inviteRows} candidates={extraCandidates} stats={funnel} />
         </section>
       )}
 
