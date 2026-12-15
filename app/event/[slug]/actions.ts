@@ -7,6 +7,7 @@ import { venmoPayLink, eventPayNote } from "@/lib/event-pay";
 import { sendSignupConfirmation } from "@/lib/events/signup-confirmation";
 import { buildPricedAttendees, type PricingTier } from "@/lib/events/signup-pricing";
 import { fieldVisible } from "@/lib/events/field-visibility";
+import { isFamilyComped } from "@/lib/events/comps";
 import type { AttendeeStatus, SavedSibling } from "@/lib/types";
 
 import { buildIdentifiedParent, familyParentIds, type IdentifiedParent } from "./identify";
@@ -121,6 +122,7 @@ export type SubmitSignupResult =
       total_cents: number;
       pay_url: string | null;
       pay_instructions: string | null;
+      comped?: boolean;
     };
 
 export async function submitSignup(input: SubmitSignupInput): Promise<SubmitSignupResult> {
@@ -177,12 +179,17 @@ export async function submitSignup(input: SubmitSignupInput): Promise<SubmitSign
     player_id: a.player_id && familyKidIds.has(a.player_id) ? a.player_id : null,
   }));
 
+  // VIP: a family the coach comped for this event pays nothing. Resolved
+  // server-side from the verified parent — never from anything the client says.
+  const comped = await isFamilyComped(createServiceClient(), input.event_id, input.parent_id);
+
   // Build the priced attendee snapshot from the server's authoritative tier
   // amounts/labels (never trust the client). Shared with the coach-side editor.
   const { attendees, total_cents, attendingUnits, siblingDrafts } = buildPricedAttendees(
     (event.event_price_tiers ?? []) as unknown as PricingTier[],
     safeAttendees,
     isDecline,
+    { comped },
   );
 
   // The whole RSVP is a decline if they tapped "can't make it" or nobody from
@@ -191,7 +198,7 @@ export async function submitSignup(input: SubmitSignupInput): Promise<SubmitSign
 
   // Prefill the Venmo note (kid names + event) and amount so the coach can match
   // the payment without the parent typing anything.
-  const payUrl = declined
+  const payUrl = declined || comped
     ? null
     : venmoPayLink(event.pay_url, eventPayNote(attendees, name, event.title), total_cents);
 
@@ -207,6 +214,9 @@ export async function submitSignup(input: SubmitSignupInput): Promise<SubmitSign
     attendees,
     total_cents,
     declined,
+    // Only written when true (saveEventComps clears it on un-comp), so
+    // signups keep working on a DB that predates migration 0074.
+    ...(comped ? { comped: true } : {}),
   };
 
   // If this parent already RSVP'd to this event, edit that row in place instead
@@ -278,7 +288,8 @@ export async function submitSignup(input: SubmitSignupInput): Promise<SubmitSign
       total_cents,
       declined,
       pay_url: payUrl,
-      pay_instructions: declined ? null : event.pay_instructions,
+      pay_instructions: declined || comped ? null : event.pay_instructions,
+      comp_message: comped ? await compMessageOf(event.id) : null,
       event_url: eventUrl,
       starts_at: event.starts_at,
       ends_at: event.ends_at,
@@ -293,8 +304,16 @@ export async function submitSignup(input: SubmitSignupInput): Promise<SubmitSign
     declined,
     total_cents,
     pay_url: payUrl,
-    pay_instructions: declined ? null : event.pay_instructions,
+    pay_instructions: declined || comped ? null : event.pay_instructions,
+    comped,
   };
+}
+
+// The coach's VIP note ("" when none). events.comp_message ships with
+// migration 0074, so read the row loosely and tolerate its absence.
+async function compMessageOf(eventId: string): Promise<string> {
+  const { data } = await createServiceClient().from("events").select("*").eq("id", eventId).maybeSingle();
+  return ((data as { comp_message?: string | null } | null)?.comp_message ?? "").trim();
 }
 
 // Replace this family's "sit by" seating picks for an event. Picks are only

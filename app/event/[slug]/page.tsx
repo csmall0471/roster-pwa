@@ -57,6 +57,8 @@ export default async function PublicEventPage({
   }
 
   const ev = event as EventWithDetails;
+  // The VIP note is only for comped families (it arrives via IdentifiedParent).
+  delete ev.comp_message;
   ev.event_fields = [...(ev.event_fields ?? [])].sort((a, b) => a.position - b.position);
   ev.event_price_tiers = [...(ev.event_price_tiers ?? [])].sort((a, b) => a.position - b.position);
 

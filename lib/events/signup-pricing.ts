@@ -43,6 +43,9 @@ export function buildPricedAttendees(
   tiers: PricingTier[],
   inputs: PricedAttendeeInput[],
   isDecline: boolean,
+  // A comped family (event_comps) pays nothing: every attendee — ticket and
+  // priced add-ons alike — is snapshotted at $0.
+  opts: { comped?: boolean } = {},
 ): {
   attendees: SignupAttendee[];
   total_cents: number;
@@ -83,7 +86,7 @@ export function buildPricedAttendees(
         if (idx >= 0) adjust += f.option_prices[idx] ?? 0;
       }
     }
-    const unitAmount = Math.max(0, t.amount_cents + adjust);
+    const unitAmount = opts.comped ? 0 : Math.max(0, t.amount_cents + adjust);
     attendees.push({
       tier_id: t.id,
       tier_label: t.label,

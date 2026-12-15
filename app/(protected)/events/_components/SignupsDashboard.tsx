@@ -658,6 +658,11 @@ function SignupRow({
             {signup.total_cents > 0 && <> · {money(signup.total_cents)}</>}
           </p>
         </div>
+        {signup.comped ? (
+          <span className="shrink-0 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 px-3 py-1 text-xs font-bold text-white">
+            ⭐ VIP · comped
+          </span>
+        ) : (
         <button
           onClick={flipPaid}
           disabled={pending}
@@ -669,6 +674,7 @@ function SignupRow({
         >
           {signup.paid ? "✓ Paid" : "Mark paid"}
         </button>
+        )}
       </div>
 
       <div className="mt-2 flex items-center gap-3 text-xs font-medium">

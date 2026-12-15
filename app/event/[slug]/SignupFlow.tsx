@@ -128,6 +128,9 @@ export default function SignupFlow({
   const [counts, setCounts] = useState<Record<string, number>>({});
   // Family surname (from the kids/parent), pre-filled as a new sibling's last name.
   const [familyLast, setFamilyLast] = useState("");
+  // VIP: the coach comped this family (tickets + every add-on are free). Set
+  // from the server-resolved parent; the server re-checks on submit.
+  const [vip, setVip] = useState<{ message: string } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -231,6 +234,7 @@ export default function SignupFlow({
   const applyIdentified = useCallback(
     (parent: IdentifiedParent, fallbackPhone: string | null) => {
       setParentId(parent.parent_id);
+      setVip(parent.vip ?? null);
 
       // Family surname for pre-filling a new sibling's last name: prefer the
       // kids' surname, else the parent's.
@@ -383,6 +387,7 @@ export default function SignupFlow({
   }, [event.id, applyIdentified, preview]);
 
   const total = useMemo(() => {
+    if (vip) return 0;
     let sum = 0;
     for (const t of tiers) {
       if (t.collect_attendees) {
@@ -406,7 +411,7 @@ export default function SignupFlow({
       }
     }
     return sum;
-  }, [tiers, attendees, counts]);
+  }, [tiers, attendees, counts, vip]);
 
   // ── Guided-card plumbing: order, completeness, summaries ────────────────────
   const collectTiers = useMemo(() => tiers.filter((t) => t.collect_attendees), [tiers]);
@@ -426,6 +431,7 @@ export default function SignupFlow({
   const filledVal = (v: unknown) => !(v === undefined || v === null || v === "" || v === false);
 
   function tierSubtotal(t: (typeof tiers)[number]): number {
+    if (vip) return 0;
     let sum = 0;
     for (const a of attendees[t.id] ?? []) {
       if (a.status === "declined") continue;
@@ -466,7 +472,8 @@ export default function SignupFlow({
     const parts = [`${going} attending`];
     if (out > 0) parts.push(`${out} out`);
     const sub = tierSubtotal(t);
-    if (sub > 0) parts.push(money(sub));
+    if (vip && going > 0) parts.push("Free (VIP)");
+    else if (sub > 0) parts.push(money(sub));
     return parts.join(" · ");
   }
 
@@ -639,8 +646,9 @@ export default function SignupFlow({
         ok: true,
         declined: false,
         total_cents: total,
-        pay_url: event.pay_url,
-        pay_instructions: event.pay_instructions,
+        pay_url: vip ? null : event.pay_url,
+        pay_instructions: vip ? null : event.pay_instructions,
+        comped: Boolean(vip),
       });
       setStep("done");
       return;
@@ -732,7 +740,14 @@ export default function SignupFlow({
               {tiers.map((t) => (
                 <li key={t.id} className="flex justify-between">
                   <span>{t.label}</span>
-                  <span className="font-medium">{money(t.amount_cents)}</span>
+                  {vip ? (
+                    <span className="font-medium">
+                      <span className="mr-1.5 text-gray-400 line-through">{money(t.amount_cents)}</span>
+                      <span className="font-bold text-amber-600">FREE</span>
+                    </span>
+                  ) : (
+                    <span className="font-medium">{money(t.amount_cents)}</span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -829,6 +844,7 @@ export default function SignupFlow({
 
           {step === "form" && (
             <div className="space-y-3">
+              {vip && <VipBanner message={vip.message} />}
               {/* The first question: are you coming at all? "Yes" reveals the
                   guided cards; "No" is a one-tap decline. Stays visible as a
                   toggle so changing your answer later is obvious. */}
@@ -942,7 +958,7 @@ export default function SignupFlow({
                   key={t.id}
                   id={`tier-${t.id}`}
                   index={2 + ti}
-                  title={`${t.label}${t.amount_cents ? ` · ${money(t.amount_cents)} each` : ""}`}
+                  title={`${t.label}${vip ? " · Free (VIP)" : t.amount_cents ? ` · ${money(t.amount_cents)} each` : ""}`}
                   summary={tierSummary(t)}
                   complete={(attendees[t.id] ?? []).length > 0 && tierComplete(t)}
                   open={openSection === `tier-${t.id}`}
@@ -1037,6 +1053,7 @@ export default function SignupFlow({
                                     <FieldInput
                                       key={f.id}
                                       field={f}
+                                      vip={Boolean(vip)}
                                       value={a.attributes[f.id]}
                                       onChange={(v) => setAttr(t.id, a.key, f.id, v)}
                                     />
@@ -1081,7 +1098,12 @@ export default function SignupFlow({
                     {qtyTiers.map((t) => (
                       <div key={t.id} className="flex items-center justify-between">
                         <p className="text-sm text-gray-800">
-                          {t.label} <span className="text-gray-400">· {money(t.amount_cents)}</span>
+                          {t.label}{" "}
+                          {vip ? (
+                            <span className="font-semibold text-amber-600">· Free (VIP)</span>
+                          ) : (
+                            <span className="text-gray-400">· {money(t.amount_cents)}</span>
+                          )}
                         </p>
                         <QtyStepper value={counts[t.id] ?? 0} onChange={(n) => setCount(t.id, n)} />
                       </div>
@@ -1123,7 +1145,11 @@ export default function SignupFlow({
               >
                 <div className="flex items-center justify-between text-sm font-semibold text-gray-900">
                   <span>Total</span>
-                  <span>{money(total)}</span>
+                  {vip ? (
+                    <span className="text-amber-600">⭐ $0.00 · VIP</span>
+                  ) : (
+                    <span>{money(total)}</span>
+                  )}
                 </div>
                 <p className="mt-1 text-xs text-gray-500">
                   All set? Tap <strong>Sign up</strong> below.
@@ -1167,6 +1193,11 @@ export default function SignupFlow({
             <div className="text-center">
               <div className="text-4xl">🎉</div>
               <h2 className="mt-2 text-lg font-semibold text-gray-900">You&apos;re signed up!</h2>
+              {result.comped && (
+                <div className="mt-3 text-left">
+                  <VipBanner message={vip?.message ?? ""} compact />
+                </div>
+              )}
               {result.total_cents > 0 && (
                 <p className="mt-1 text-sm text-gray-600">
                   Your total is <span className="font-semibold">{money(result.total_cents)}</span>.
@@ -1207,7 +1238,13 @@ export default function SignupFlow({
             <div className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">Total</p>
-                <p className="text-lg font-bold leading-tight text-gray-900">{money(total)}</p>
+                {vip ? (
+                  <p className="text-lg font-bold leading-tight text-amber-600">
+                    $0.00 <span className="text-xs font-semibold uppercase tracking-wide">⭐ VIP</span>
+                  </p>
+                ) : (
+                  <p className="text-lg font-bold leading-tight text-gray-900">{money(total)}</p>
+                )}
               </div>
               <button
                 onClick={handleSubmit}
@@ -1613,17 +1650,23 @@ function FieldInput({
   field,
   value,
   onChange,
+  vip = false,
 }: {
   field: GenericField;
   value: string | number | boolean | undefined;
   onChange: (v: string | number | boolean) => void;
+  // VIP (comped) family: price add-ons show as free.
+  vip?: boolean;
 }) {
   const req = field.required ? " *" : "";
   // Price hint shown on the toggle fields that adjust the attendee's price.
   const adj = field.priceAdjustCents || 0;
+  const priceStr = (c: number) => `${c > 0 ? "+" : "−"}${money(Math.abs(c))}`;
   const priceHint =
     adj && (field.field_type === "yesno" || field.field_type === "checkbox")
-      ? ` (${adj > 0 ? "+" : "−"}${money(Math.abs(adj))})`
+      ? vip && adj > 0
+        ? ` (${priceStr(adj)} → FREE for VIPs)`
+        : ` (${priceStr(adj)})`
       : "";
   const help = <FieldHelp field={field} />;
   if (field.field_type === "textarea") {
@@ -1668,7 +1711,7 @@ function FieldInput({
             const i = field.options.indexOf(o);
             const p = i >= 0 ? field.optionPrices?.[i] ?? 0 : 0;
             return (
-              <option key={o} value={o}>{o}{p ? ` (${p > 0 ? "+" : "−"}${money(Math.abs(p))})` : ""}</option>
+              <option key={o} value={o}>{o}{p ? (vip && p > 0 ? ` (${priceStr(p)} → FREE)` : ` (${priceStr(p)})`) : ""}</option>
             );
           })}
         </select>
@@ -1778,6 +1821,36 @@ function SitByPicker({
         })}
         {shown.length === 0 && <span className="text-xs text-gray-400">No teammates match.</span>}
       </div>
+    </div>
+  );
+}
+
+// VIP treatment for a family the coach comped: a gold banner that makes it
+// obvious everything's on the house, with the coach's personal note.
+function VipBanner({ message, compact = false }: { message: string; compact?: boolean }) {
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-br from-amber-100 via-yellow-50 to-amber-200 p-4 shadow-sm ring-1 ring-amber-200/60">
+      <div className="pointer-events-none absolute -right-3 -top-4 text-6xl opacity-20" aria-hidden>
+        ⭐
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-widest text-white shadow-sm">
+          ⭐ VIP
+        </span>
+        <p className="text-sm font-bold text-amber-900">
+          {compact ? "You're on us — nothing to pay." : "You're on the VIP list — everything is free!"}
+        </p>
+      </div>
+      {!compact && (
+        <p className="mt-1.5 text-xs text-amber-800">
+          Tickets and any extras (like jerseys) are covered for your whole family. Just fill in the details below.
+        </p>
+      )}
+      {message.trim() && (
+        <p className="mt-2.5 whitespace-pre-wrap rounded-xl bg-white/70 px-3 py-2 text-sm italic text-amber-950">
+          &ldquo;{message.trim()}&rdquo;
+        </p>
+      )}
     </div>
   );
 }

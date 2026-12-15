@@ -11,6 +11,7 @@ import { buildPricedAttendees, type PricingTier } from "@/lib/events/signup-pric
 import { buildEventReminderEmail, type ReminderEmailArgs } from "@/lib/events/reminder";
 import { formatEventWhen, relativeEventPhrase, formatInEventZone } from "@/lib/events/when";
 import { familyParentEmails, reminderFamily } from "@/lib/events/family";
+import { isFamilyComped } from "@/lib/events/comps";
 import type {
   AttendeeStatus,
   EventFieldType,
@@ -429,17 +430,19 @@ export async function saveSignupAsCoach(
   const { data: event } = await supabase
     .from("events")
     .select(
-      "id, title, slug, starts_at, ends_at, location, description, image_urls, pay_url, pay_instructions, event_price_tiers(*, event_tier_fields(*))"
+      "*, event_price_tiers(*, event_tier_fields(*))"
     )
     .eq("id", input.event_id)
     .single();
   if (!event) return { error: "Event not found." };
 
   const isDecline = input.decline === true;
+  const comped = await isFamilyComped(createServiceClient(), input.event_id, input.parent_id);
   const { attendees, total_cents, attendingUnits } = buildPricedAttendees(
     (event.event_price_tiers ?? []) as unknown as PricingTier[],
     input.attendees,
-    isDecline
+    isDecline,
+    { comped }
   );
   const declined = isDecline || attendingUnits === 0;
 
@@ -453,6 +456,9 @@ export async function saveSignupAsCoach(
     attendees,
     total_cents,
     declined,
+    // Only written when true (saveEventComps clears it on un-comp), so
+    // signups keep working on a DB that predates migration 0074.
+    ...(comped ? { comped: true } : {}),
   };
 
   const q = input.signup_id
@@ -486,7 +492,7 @@ export async function saveSignupAsCoach(
         pay_url: string | null;
         pay_instructions: string | null;
       };
-      const payUrl = venmoPayLink(ev.pay_url, eventPayNote(attendees, name, ev.title), total_cents);
+      const payUrl = comped ? null : venmoPayLink(ev.pay_url, eventPayNote(attendees, name, ev.title), total_cents);
       const h = await headers();
       const proto = h.get("x-forwarded-proto") ?? "https";
       const eventUrl = `${proto}://${h.get("host")}/event/${ev.slug}`;
@@ -498,7 +504,8 @@ export async function saveSignupAsCoach(
         total_cents,
         declined: false,
         pay_url: payUrl,
-        pay_instructions: ev.pay_instructions,
+        pay_instructions: comped ? null : ev.pay_instructions,
+        comp_message: comped ? (event as { comp_message?: string | null }).comp_message?.trim() ?? "" : null,
         event_url: eventUrl,
         starts_at: ev.starts_at,
         ends_at: ev.ends_at,
@@ -1014,4 +1021,97 @@ export async function extractEventDraft(rawText: string): Promise<ExtractDraftRe
     }
     return { error: e instanceof Error ? e.message : "Couldn't read that text." };
   }
+}
+
+// ── VIP / comped families ───────────────────────────────────────────────────
+// The coach picks families who don't pay for this event (e.g. assistant
+// coaches) plus a thank-you note they see on the signup page. Saving replaces
+// the whole list, then re-prices any existing signup whose comp state changed
+// (newly comped → $0; no longer comped → back to full price) so the dashboard
+// and reminders stay right without the family re-submitting.
+export async function saveEventComps(
+  eventId: string,
+  parentIds: string[],
+  message: string
+): Promise<{ error?: string; repriced?: number }> {
+  const supabase = await createClient();
+  if (!(await requireCoach(supabase))) return { error: "Not authorized" };
+
+  const wanted = [...new Set(parentIds.filter(Boolean))].slice(0, 500);
+
+  const { error: msgErr } = await supabase
+    .from("events")
+    .update({ comp_message: message.trim() || null })
+    .eq("id", eventId);
+  if (msgErr) return { error: msgErr.message };
+
+  const { data: current, error: curErr } = await supabase
+    .from("event_comps")
+    .select("parent_id")
+    .eq("event_id", eventId);
+  if (curErr) return { error: curErr.message };
+  const have = new Set((current ?? []).map((r) => r.parent_id as string));
+  const toAdd = wanted.filter((id) => !have.has(id));
+  const toRemove = [...have].filter((id) => !wanted.includes(id));
+  if (toRemove.length) {
+    const { error } = await supabase
+      .from("event_comps")
+      .delete()
+      .eq("event_id", eventId)
+      .in("parent_id", toRemove);
+    if (error) return { error: error.message };
+  }
+  if (toAdd.length) {
+    const { error } = await supabase
+      .from("event_comps")
+      .insert(toAdd.map((parent_id) => ({ event_id: eventId, parent_id })));
+    if (error) return { error: error.message };
+  }
+
+  // Re-price existing family signups whose comp state flipped.
+  const service = createServiceClient();
+  const [{ data: ev }, { data: signups }] = await Promise.all([
+    supabase.from("events").select("event_price_tiers(*, event_tier_fields(*))").eq("id", eventId).single(),
+    supabase
+      .from("event_signups")
+      .select("id, parent_id, attendees, declined, comped")
+      .eq("event_id", eventId)
+      .not("parent_id", "is", null),
+  ]);
+  const tiers = ((ev?.event_price_tiers ?? []) as unknown as PricingTier[]);
+  let repriced = 0;
+  for (const s of (signups ?? []) as {
+    id: string;
+    parent_id: string;
+    attendees: SignupAttendee[] | null;
+    declined: boolean;
+    comped: boolean | null;
+  }[]) {
+    const comped = await isFamilyComped(service, eventId, s.parent_id);
+    if (comped === Boolean(s.comped)) continue;
+    // Stored attributes are keyed by field LABEL; the pricing engine wants ids.
+    const inputs = (s.attendees ?? []).map((a) => {
+      const t = tiers.find((x) => x.id === a.tier_id);
+      const idByLabel = new Map((t?.event_tier_fields ?? []).map((f) => [f.label, f.id]));
+      const attributes: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(a.attributes ?? {})) attributes[idByLabel.get(k) ?? k] = v;
+      return { tier_id: a.tier_id, name: a.name, player_id: a.player_id ?? null, attributes, status: a.status };
+    });
+    const priced = buildPricedAttendees(tiers, inputs, s.declined, { comped });
+    // Keep any attendee whose tier was since deleted (the engine drops them).
+    const keptIds = new Set(tiers.map((t) => t.id));
+    const orphans = (s.attendees ?? []).filter((a) => !keptIds.has(a.tier_id));
+    const { error } = await supabase
+      .from("event_signups")
+      .update({
+        attendees: s.declined ? s.attendees ?? [] : [...priced.attendees, ...orphans],
+        total_cents: s.declined ? 0 : priced.total_cents,
+        comped,
+      })
+      .eq("id", s.id);
+    if (!error) repriced++;
+  }
+
+  revalidatePath(`/events/${eventId}`);
+  return { repriced };
 }

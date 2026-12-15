@@ -22,6 +22,8 @@ export type SignupConfirmationArgs = {
   declined: boolean;
   pay_url: string | null;
   pay_instructions: string | null;
+  // VIP (comped) family: the coach's note, shown in place of any payment ask.
+  comp_message?: string | null;
   // Richer event context (optional so older callers still compile).
   event_url?: string | null; // public signup link — lets them change their RSVP
   starts_at?: string | null;
@@ -46,6 +48,7 @@ export function buildSignupConfirmationEmail(args: SignupConfirmationArgs): {
     declined,
     pay_url,
     pay_instructions,
+    comp_message,
     event_url,
     starts_at,
     ends_at,
@@ -95,6 +98,18 @@ export function buildSignupConfirmationEmail(args: SignupConfirmationArgs): {
   const whenWhere = (when ? infoRow("When", when) : "") + (location ? infoRow("Where", location) : "");
   if (whenWhere) sections.push(sectionHeading("When & where") + tbl(whenWhere));
 
+  // VIP: the coach comped this family — say so up top, with their note.
+  if (comp_message !== undefined && comp_message !== null) {
+    sections.push(
+      `<div style="margin:16px 0 4px;padding:14px 16px;border-radius:10px;background:#fef3c7;border:1px solid #f59e0b;">` +
+        `<p style="margin:0;font-size:15px;font-weight:700;color:#92400e;">&#11088; VIP &mdash; you&rsquo;re on us, nothing to pay</p>` +
+        (comp_message.trim()
+          ? `<p style="margin:6px 0 0;font-size:14px;color:#78350f;">${esc(comp_message.trim())}</p>`
+          : "") +
+        `</div>`
+    );
+  }
+
   // Who's coming (grouped by tier).
   const who = whosComingSection(attendees);
   if (who) sections.push(who);
@@ -132,6 +147,7 @@ export function buildSignupConfirmationEmail(args: SignupConfirmationArgs): {
   if (location) textLines.push(`Where: ${location}`);
   const whoText = groupWhoText(attendees);
   if (whoText.length) textLines.push("", "Who's coming:", ...whoText);
+  if (comp_message != null) textLines.push("", `VIP: you're on us, nothing to pay.${comp_message.trim() ? ` ${comp_message.trim()}` : ""}`);
   if (total_cents > 0) textLines.push("", `Total due: ${money(total_cents)}`);
   if (pay_url) textLines.push("", `Pay: ${pay_url}`);
   if (event_url) textLines.push("", `Change your RSVP: ${event_url}`);

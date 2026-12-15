@@ -10,6 +10,7 @@ import EventReminderPanel from "../_components/EventReminderPanel";
 import EventInviteButton from "../_components/EventInviteButton";
 import InviteRosterPanel from "../_components/InviteRosterPanel";
 import SignupsDashboard from "../_components/SignupsDashboard";
+import VipPanel, { type VipCandidate } from "../_components/VipPanel";
 import { formatInEventZone } from "@/lib/events/when";
 
 type Recipient = { name: string; email: string | null; phone: string | null };
@@ -376,6 +377,38 @@ export default async function EventManagePage({
     declined: invitedRows.filter((r) => r.status === "declined").length,
   };
 
+  // VIP / comped families: the current list, plus who's an assistant coach on
+  // the event's teams (one-tap select). Tolerates a DB without event_comps.
+  const { data: compRows } = await supabase.from("event_comps").select("parent_id").eq("event_id", id);
+  const compIds = (compRows ?? []).map((r) => r.parent_id as string);
+  const asstIds = new Set<string>();
+  if (teamIds.length) {
+    const { data: asstRows } = await supabase
+      .from("teams")
+      .select("assistant_coach_parent_ids")
+      .in("id", teamIds);
+    for (const r of (asstRows ?? []) as { assistant_coach_parent_ids: string[] | null }[])
+      for (const pid of r.assistant_coach_parent_ids ?? []) asstIds.add(pid);
+  }
+  const vipCandidates: VipCandidate[] = rosterParents.map((p) => ({
+    id: p.id,
+    name: p.name,
+    kids: p.players.map((k) => k.name),
+    assistantCoach: asstIds.has(p.id),
+  }));
+  // Keep VIPs / assistant coaches who aren't on these rosters selectable too.
+  const missing = [...new Set([...compIds, ...asstIds])].filter((pid) => !rosterParentMap.has(pid));
+  if (missing.length) {
+    const { data: extra } = await supabase.from("parents").select("id, first_name, last_name").in("id", missing);
+    for (const p of (extra ?? []) as { id: string; first_name: string | null; last_name: string | null }[])
+      vipCandidates.push({
+        id: p.id,
+        name: `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim() || "Parent",
+        kids: [],
+        assistantCoach: asstIds.has(p.id),
+      });
+  }
+
   const dateStr = ev.starts_at
     ? formatInEventZone(ev.starts_at, { dateStyle: "full", timeStyle: "short" })
     : null;
@@ -465,6 +498,13 @@ export default async function EventManagePage({
           <InviteRosterPanel eventId={ev.id} rows={inviteRows} candidates={extraCandidates} stats={funnel} />
         </section>
       )}
+
+      <VipPanel
+        eventId={ev.id}
+        candidates={vipCandidates}
+        initialSelected={compIds}
+        initialMessage={ev.comp_message ?? ""}
+      />
 
       {ev.status !== "published" && (
         <p className="text-sm text-gray-500 dark:text-gray-400">
